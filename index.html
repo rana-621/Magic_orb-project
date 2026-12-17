@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magic Orb</title>
+
+<!-- خط بتاع شكل مستقبلي (لو مفيش نت هيستخدم خط النظام عادي) -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;600&display=swap" rel="stylesheet">
+
+<!-- مكتبة MediaPipe Hands (بتتحمل من الإنترنت) - هي اللي بتتتبع اليد -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+
+<style>
+  /* ===== الألوان: كلها هنا في مكان واحد عشان تعدليها بسهولة ===== */
+  :root {
+    --bg: #04080b;
+    --turquoise: #2de2d0;
+    --turquoise-soft: rgba(45, 226, 208, 0.18);
+    --barrier: #5dffa0;
+    --barrier-soft: rgba(93, 255, 160, 0.16);
+    --text: #d4f1ed;
+    --muted: #7fa5a1;
+    --accent: var(--turquoise);   /* بيتغير لما تبدلي الوضع */
+  }
+  body.barrier-mode { --accent: var(--barrier); }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Chakra Petch", system-ui, sans-serif;
+  }
+
+  /* ===== الفيديو بتاع الكاميرا (متقلوب زي المراية) وبيتغمق شوية ===== */
+  #video {
+    position: fixed; inset: 0;
+    width: 100%; height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+    filter: brightness(0.5) saturate(0.75) contrast(1.1);
+  }
+  /* تعتيم خفيف على الأطراف (vignette) */
+  .vignette {
+    position: fixed; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 45%, rgba(0, 4, 8, 0.8) 100%);
+  }
+  /* الكانفس اللي بنرسم عليه الكرة والحيطان */
+  #fx { position: fixed; inset: 0; width: 100%; height: 100%; }
+
+  /* ===== الزرارين اللي فوق ===== */
+  .modes {
+    position: fixed; top: 22px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 6px; padding: 6px;
+    background: rgba(6, 14, 18, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 14px;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+  .modes button {
+    font: inherit; font-weight: 600; font-size: 15px; letter-spacing: 0.08em;
+    color: var(--muted);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    padding: 10px 20px;
+    cursor: pointer;
+    transition: color .25s, background .25s, border-color .25s, box-shadow .25s;
+  }
+  .modes button:hover { color: var(--text); }
+  .modes button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .modes button.active {
+    color: var(--accent);
+    background: rgba(255, 255, 255, 0.05);
+    border-color: var(--accent);
+    box-shadow: 0 0 18px -4px var(--accent);
+  }
+  .modes .num { opacity: .6; margin-right: 6px; }
+
+  /* ===== النص الإرشادي اللي تحت ===== */
+  .hint {
+    position: fixed; bottom: 34px; left: 50%; transform: translateX(-50%);
+    max-width: calc(100% - 32px);
+    padding: 12px 24px;
+    font-size: 17px; text-align: center;
+    color: var(--text);
+    background: rgba(6, 14, 18, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 999px;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    transition: opacity .25s;
+  }
+  .hint.swap { opacity: 0; }   /* بيختفي لحظة لما النص يتغير */
+
+  /* ===== شاشة البداية ===== */
+  .intro {
+    position: fixed; inset: 0; z-index: 10;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 18px; padding: 24px; text-align: center;
+    background: radial-gradient(circle at 50% 40%, #0b2326 0%, var(--bg) 70%);
+    transition: opacity .6s, visibility .6s;
+  }
+  .intro.gone { opacity: 0; visibility: hidden; }
+  .intro h1 {
+    font-size: clamp(44px, 9vw, 92px); font-weight: 600; line-height: 1;
+    color: var(--turquoise);
+    text-shadow: 0 0 40px rgba(45, 226, 208, 0.55);
+  }
+  .intro p { max-width: 420px; color: var(--muted); line-height: 1.6; }
+  .intro button {
+    font: inherit; font-weight: 600; font-size: 16px;
+    color: var(--bg); background: var(--turquoise);
+    border: 0; border-radius: 12px; padding: 14px 32px; cursor: pointer;
+    box-shadow: 0 0 30px -4px var(--turquoise);
+    transition: transform .2s, box-shadow .2s;
+  }
+  .intro button:hover { transform: translateY(-2px); box-shadow: 0 0 40px 0 var(--turquoise); }
+  .intro button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+  .intro button:disabled { opacity: .55; cursor: wait; transform: none; }
+  .status { min-height: 1.4em; font-size: 14px; color: var(--muted); }
+  .status.error { color: #ff8f8f; max-width: 420px; }
+</style>
+</head>
+
+<body>
+  <!-- طبقات الصفحة من تحت لفوق: فيديو ← تعتيم ← كانفس ← واجهة -->
+  <video id="video" playsinline muted></video>
+  <div class="vignette"></div>
+  <canvas id="fx"></canvas>
+
+  <!-- الزرارين -->
+  <nav class="modes" aria-label="Mode">
+    <button class="active" data-mode="orb"><span class="num">1.</span>ORB</button>
+    <button data-mode="barrier"><span class="num">2.</span>BARRIER</button>
+  </nav>
+
+  <!-- النص الإرشادي -->
+  <div class="hint" id="hint" role="status">Turn your palm toward the camera</div>
+
+  <!-- شاشة البداية (الكاميرا لازم تبدأ بضغطة زرار) -->
+  <section class="intro" id="intro">
+    <h1>Magic Orb</h1>
+    <p>Summon energy with your bare hand. Your camera feed stays on this device.</p>
+    <button id="startBtn">Start camera</button>
+    <div class="status" id="status"></div>
+  </section>
+
+<script>
+/* =====================================================================
+   1) أدوات صغيرة مساعدة
+   ===================================================================== */
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const lerp  = (a, b, t) => a + (b - a) * t;
+const dist  = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const easeOut = t => 1 - Math.pow(1 - t, 3);
+// تنعيم مستقل عن سرعة الفريمات: k = السرعة، dt = الزمن بين فريمين
+const smooth = (k, dt) => 1 - Math.exp(-k * dt);
+
+const video  = document.getElementById('video');
+const canvas = document.getElementById('fx');
+const ctx    = canvas.getContext('2d');
+const hintEl = document.getElementById('hint');
+
+/* =====================================================================
+   2) مقاس الكانفس (بنظبطه على حجم الشاشة + دقة الشاشة)
+   ===================================================================== */
+let W = 0, H = 0;
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width  = W * dpr;
+  canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+/* =====================================================================
+   3) الحالة العامة
+   ===================================================================== */
+let mode = 'orb';          // 'orb' أو 'barrier'
+
+// الحاجات اللي جاية من تتبع اليد (بتتحدث ~30 مرة في الثانية)
+const tracking = {
+  lastSeen: -9999,         // آخر وقت شفنا فيه إيد
+  targetX: 0, targetY: 0,  // مكان الكف المطلوب
+  palmSize: 100,           // حجم الكف بالبكسل (بيحدد حجم الكرة)
+  opennessTarget: 1,       // 0 = قبضة ، 1 = كف مفتوح
+  raised: false            // هل اليد مرفوعة لفوق؟
+};
+
+// الحاجات المنعّمة اللي بنرسم بيها (بتتحدث كل فريم)
+const view = {
+  x: 0, y: 0,              // مكان الكرة بعد التنعيم
+  palm: 100,               // حجم الكف بعد التنعيم
+  open: 1,                 // مدى فتح اليد بعد التنعيم
+  presence: 0,             // 0..1 اليد ظاهرة ولا لأ (للـ fade)
+  pulse: 0,                // نبضة التوسّع لما نفتح بعد القبضة
+  fistLatched: false,      // افتكرنا إن اليد كانت قبضة
+  orbAlpha: 0,             // شفافية الكرة
+  wallProgress: 0,         // 0..1 الحيطة طلعت قد إيه
+  wallActive: false,       // الحيطة شغالة ولا لأ
+  wallX: 0,                // مكان الحيطة الأفقي
+  spin: 0                  // زاوية دوران الحلقات
+};
+
+/* =====================================================================
+   4) الجزيئات اللي بتلف حوالين الكرة
+   ===================================================================== */
+const particles = Array.from({ length: 80 }, () => ({
+  angle: Math.random() * TAU,                 // الزاوية على المدار
+  speed: 0.6 + Math.random() * 1.6,           // سرعة اللف
+  orbit: 1.15 + Math.random() * 0.95,         // بُعد المدار (مضروب في نصف قطر الكرة)
+  tilt:  0.25 + Math.random() * 0.75,         // ميلان المدار (بيدي إحساس 3D)
+  rot:   Math.random() * TAU,                 // دوران المدار
+  size:  0.8 + Math.random() * 1.9,
+  phase: Math.random() * TAU
+}));
+
+// شرارات بتطلع لما نفتح إيدنا بعد القبضة
+let sparks = [];
+function burst(x, y, r) {
+  for (let i = 0; i < 46; i++) {
+    const a = Math.random() * TAU;
+    const v = r * (1.4 + Math.random() * 3.2);
+    sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, size: 1 + Math.random() * 2 });
+  }
+}
+
+/* =====================================================================
+   5) تحويل مكان نقطة من الفيديو لمكانها على الشاشة
+      (الفيديو بيتقص بـ object-fit: cover ومتقلوب زي المراية)
+   ===================================================================== */
+function toScreen(lm) {
+  const vw = video.videoWidth || 1280, vh = video.videoHeight || 720;
+  const s  = Math.max(W / vw, H / vh);          // نسبة التكبير
+  const ox = (W - vw * s) / 2;                  // الجزء المقصوص يمين/شمال
+  const oy = (H - vh * s) / 2;
+  return { x: W - (lm.x * vw * s + ox), y: lm.y * vh * s + oy };  // W - x = قلب مراية
+}
+
+/* =====================================================================
+   6) استقبال نتائج MediaPipe وفهم الحركة
+      lm = 21 نقطة على اليد. أهم النقاط:
+      0 = الرسغ ، 9 = بداية الوسطى ، 8/12/16/20 = أطراف الأصابع
+   ===================================================================== */
+function onResults(results) {
+  const lm = results.multiHandLandmarks && results.multiHandLandmarks[0];
+  if (!lm) return;                              // مفيش إيد في الفريم ده
+
+  const p = lm.map(toScreen);                   // نحول كل النقط لإحداثيات الشاشة
+  const wrist = p[0], midMcp = p[9];
+  const palmSize = dist(wrist, midMcp);         // مقياس حجم الكف
+
+  // نسبة الفتح: متوسط بُعد أطراف الأصابع عن الرسغ ÷ حجم الكف
+  // كف مفتوح ≈ 1.8 أو أكتر ، قبضة ≈ 1.1 تقريباً
+  const tips = [8, 12, 16, 20];
+  let ratio = 0;
+  tips.forEach(i => ratio += dist(p[i], wrist));
+  ratio /= tips.length * palmSize;
+  tracking.opennessTarget = clamp((ratio - 1.15) / 0.65, 0, 1);
+
+  // مركز الكف = متوسط الرسغ وبدايات الأصابع، مزاح شوية ناحية الأصابع
+  const idx = [0, 5, 9, 13, 17];
+  const cx = idx.reduce((s, i) => s + p[i].x, 0) / idx.length;
+  const cy = idx.reduce((s, i) => s + p[i].y, 0) / idx.length;
+  tracking.targetX = cx + (midMcp.x - wrist.x) * 0.2;
+  tracking.targetY = cy + (midMcp.y - wrist.y) * 0.2;
+  tracking.palmSize = palmSize;
+
+  // اليد "مرفوعة" = الأصابع بتشاور لفوق + الكف في النص الأعلى من الشاشة
+  tracking.raised = (midMcp.y < wrist.y - palmSize * 0.4) && (cy < H * 0.68);
+
+  tracking.lastSeen = performance.now();
+}
+
+/* =====================================================================
+   7) التحديث: بنقرب القيم المنعّمة من القيم الحقيقية كل فريم
+   ===================================================================== */
+function update(dt) {
+  const present = performance.now() - tracking.lastSeen < 300;
+  const wasHidden = view.presence < 0.05;
+
+  view.presence = lerp(view.presence, present ? 1 : 0, smooth(8, dt));
+
+  if (present) {
+    // أول ظهور لليد: ننط على مكانها علطول بدل ما الكرة تطير من الركن
+    if (wasHidden) {
+      view.x = tracking.targetX; view.y = tracking.targetY;
+      view.palm = tracking.palmSize; view.open = tracking.opennessTarget;
+    }
+    view.x    = lerp(view.x, tracking.targetX, smooth(18, dt));
+    view.y    = lerp(view.y, tracking.targetY, smooth(18, dt));
+    view.palm = lerp(view.palm, tracking.palmSize, smooth(10, dt));
+    view.open = lerp(view.open, tracking.opennessTarget, smooth(14, dt));
+  }
+
+  // --- منطق القبضة ثم الفتح: لما نفتح بعد قبضة، الكرة "بتنفجر" نبضة ---
+  if (view.open < 0.3) view.fistLatched = true;
+  if (view.fistLatched && view.open > 0.55) {
+    view.fistLatched = false;
+    view.pulse = 1;
+    if (mode === 'orb') burst(view.x, view.y, view.orbRadius || 80);
+  }
+  view.pulse *= Math.exp(-3.2 * dt);
+
+  // الحلقات بتلف أسرع لما الطاقة تتضغط
+  view.spin += dt * (0.8 + (1 - view.open) * 3.2);
+
+  // --- وضع Orb: الكرة تظهر طول ما فيه إيد ---
+  const orbTarget = (mode === 'orb' && present) ? 1 : 0;
+  view.orbAlpha = lerp(view.orbAlpha, orbTarget, smooth(10, dt));
+
+  // --- وضع Barrier: الحيطة تظهر لما الإيد مرفوعة وكفها مفتوح ---
+  // (hysteresis: بنفتح عند 0.55 ونقفل عند 0.4 عشان مترتعشش)
+  const wantWall = mode === 'barrier' && present && tracking.raised;
+  if (wantWall && view.open > 0.55) view.wallActive = true;
+  if (!wantWall || view.open < 0.4) view.wallActive = false;
+
+  const prevProgress = view.wallProgress;
+  view.wallProgress = lerp(view.wallProgress, view.wallActive ? 1 : 0, smooth(view.wallActive ? 5 : 7, dt));
+  if (view.wallActive) {
+    // لو الحيطة لسه بادية تطلع، نحطها مكان الإيد علطول؛ بعد كده تتبعها بنعومة
+    if (prevProgress < 0.05) view.wallX = tracking.targetX;
+    view.wallX = lerp(view.wallX, tracking.targetX, smooth(9, dt));
+  }
+
+  // --- الشرارات: بتتحرك وتفتر ---
+  sparks.forEach(s => {
+    s.x += s.vx * dt; s.y += s.vy * dt;
+    s.vx *= Math.exp(-2.2 * dt); s.vy *= Math.exp(-2.2 * dt);
+    s.life -= dt * 1.3;
+  });
+  sparks = sparks.filter(s => s.life > 0);
+
+  updateHint(present);
+}
+
+/* =====================================================================
+   8) النص الإرشادي اللي تحت الشاشة
+   ===================================================================== */
+let currentHint = '';
+function updateHint(present) {
+  let text;
+  if (mode === 'orb') {
+    if (!present)               text = 'Turn your palm toward the camera';
+    else if (view.open > 0.55)  text = 'Close your hand to compress the energy';
+    else                        text = 'Open your hand to release the orb';
+  } else {
+    if (!present || !tracking.raised) text = 'Raise your hand and open your palm';
+    else if (view.wallActive)         text = 'Hold your palm up to keep the wall';
+    else                              text = 'Open your palm to raise the wall';
+  }
+  if (text !== currentHint) {
+    currentHint = text;
+    hintEl.classList.add('swap');                     // يختفي
+    setTimeout(() => { hintEl.textContent = text; hintEl.classList.remove('swap'); }, 160);
+  }
+}
+
+/* =====================================================================
+   9) رسم الكرة (Orb)
+   بنستخدم 'lighter' عشان الألوان تتجمع وتدي إحساس إضاءة/نيون
+   ===================================================================== */
+function drawOrb(t) {
+  const alpha = view.orbAlpha;
+  if (alpha < 0.01) return;
+
+  const cx = view.x, cy = view.y;
+  const open = view.open;
+  const openE = easeOut(open);
+  const baseR = clamp(view.palm * 0.95, 38, 210);
+
+  // نصف القطر: القبضة بتصغّره لحد 28%، والنبضة بتكبره لحظياً
+  const r = baseR * (0.28 + 0.72 * openE) * (1 + 0.3 * view.pulse);
+  view.orbRadius = r;
+  const energy = 1 + (1 - open) * 0.8;   // الكرة بتنور أكتر وهي متضغطة
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  // (أ) الهالة الخارجية
+  let g = ctx.createRadialGradient(cx, cy, r * 0.2, cx, cy, r * 2.8);
+  g.addColorStop(0,    `rgba(45,226,208,${0.34 * alpha * energy})`);
+  g.addColorStop(0.45, `rgba(20,140,160,${0.11 * alpha})`);
+  g.addColorStop(1,    'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(cx, cy, r * 2.8, 0, TAU); ctx.fill();
+
+  // (ب) جسم الكرة: نواة بيضاء ← فيروزي ← حافة شفافة
+  g = ctx.createRadialGradient(cx - r * 0.25, cy - r * 0.3, r * 0.05, cx, cy, r);
+  g.addColorStop(0,    `rgba(235,255,252,${Math.min(1, 0.95 * alpha * (0.8 + 0.2 * energy))})`);
+  g.addColorStop(0.35, `rgba(110,250,232,${0.75 * alpha})`);
+  g.addColorStop(0.8,  `rgba(20,190,190,${0.45 * alpha})`);
+  g.addColorStop(1,    'rgba(10,120,140,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.fill();
+
+  // (ج) دوامات الطاقة جوه الكرة
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 3; i++) {
+    const a0 = view.spin * (i % 2 ? -1.4 : 1.2) + i * 2.1;
+    ctx.strokeStyle = `rgba(230,255,252,${0.35 * alpha})`;
+    ctx.lineWidth = Math.max(1, r * 0.05);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * (0.35 + i * 0.18), a0, a0 + 1.3);
+    ctx.stroke();
+  }
+
+  // (د) الحلقات الدوارة (3 حلقات ماشية بميل مختلف)
+  for (let i = 0; i < 3; i++) {
+    const rr = r * (1.28 + i * 0.22);
+    // ميل الحلقة بيتغير مع الوقت = إحساس إنها بتلف في 3D
+    const tilt = 0.25 + 0.75 * Math.abs(Math.sin(t * (0.5 + i * 0.23) + i * 1.7));
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(view.spin * (i % 2 ? -1 : 1) * (0.6 + i * 0.3) + i * 1.2);
+    ctx.scale(1, tilt);
+    ctx.setLineDash([rr * 1.1, rr * 0.35, rr * 0.18, rr * 0.35]);
+    ctx.lineDashOffset = -view.spin * 60;
+    // مرتين: واحدة عريضة خافتة (توهج) وواحدة رفيعة ساطعة
+    ctx.strokeStyle = `rgba(45,226,208,${0.16 * alpha})`;
+    ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.arc(0, 0, rr, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = `rgba(150,255,243,${(0.8 - i * 0.14) * alpha})`;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.arc(0, 0, rr, 0, TAU); ctx.stroke();
+    ctx.restore();
+  }
+
+  // (هـ) الجزيئات الدايرة
+  const spread = 0.6 + 0.4 * openE;   // المدارات بتضيق لما الكرة تتضغط
+  particles.forEach(p => {
+    const a = p.angle + t * p.speed * (0.7 + (1 - open) * 1.2);
+    const R = r * p.orbit * spread;
+    const ox = Math.cos(a) * R;
+    const oy = Math.sin(a) * R * p.tilt;
+    const z = Math.sin(a);             // العمق: قدام/ورا الكرة
+    const cr = Math.cos(p.rot), sr = Math.sin(p.rot);
+    const px = cx + ox * cr - oy * sr;
+    const py = cy + ox * sr + oy * cr;
+    const size = p.size * (1 + z * 0.35) * (0.7 + 0.3 * Math.sin(t * 3 + p.phase));
+    const pa = alpha * (0.55 + 0.35 * z);
+    ctx.fillStyle = `rgba(160,255,244,${pa})`;
+    ctx.beginPath(); ctx.arc(px, py, Math.max(0.5, size), 0, TAU); ctx.fill();
+    ctx.fillStyle = `rgba(45,226,208,${pa * 0.25})`;
+    ctx.beginPath(); ctx.arc(px, py, Math.max(1.5, size * 3), 0, TAU); ctx.fill();
+  });
+
+  // (و) موجة الصدمة لما الكرة تتوسع بعد القبضة
+  if (view.pulse > 0.02) {
+    const wr = r * (1 + (1 - view.pulse) * 2.2);
+    ctx.strokeStyle = `rgba(150,255,243,${view.pulse * 0.7 * alpha})`;
+    ctx.lineWidth = 2 + view.pulse * 4;
+    ctx.beginPath(); ctx.arc(cx, cy, wr, 0, TAU); ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+// رسم الشرارات (بتتعرض بعد ما اليد تتفتح)
+function drawSparks() {
+  if (!sparks.length) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  sparks.forEach(s => {
+    ctx.fillStyle = `rgba(170,255,246,${s.life * 0.9})`;
+    ctx.beginPath(); ctx.arc(s.x, s.y, s.size * (0.5 + s.life), 0, TAU); ctx.fill();
+  });
+  ctx.restore();
+}
+
+/* =====================================================================
+   10) رسم الحيطة (Barrier)
+   5 ألواح خضرا شفافة، بتطلع من النص ناحية الأطراف
+   ===================================================================== */
+function drawWall(t) {
+  const prog = view.wallProgress;
+  if (prog < 0.005) return;
+
+  const slabs = 5;
+  const wallW = Math.min(W * 0.78, 1000);
+  const gap = 10;
+  const sw = (wallW - gap * (slabs - 1)) / slabs;   // عرض اللوح
+  const baseY = H * 0.94;
+  const maxH = H * 0.62;
+  const x0 = view.wallX - wallW / 2;
+  const hexS = 22;                                   // حجم السداسي
+  const hexW = Math.sqrt(3) * hexS, rowH = hexS * 1.5;
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  // خط الأرض المنوّر تحت الحيطة
+  const floor = ctx.createLinearGradient(x0, 0, x0 + wallW, 0);
+  floor.addColorStop(0,   'rgba(93,255,160,0)');
+  floor.addColorStop(0.5, `rgba(93,255,160,${0.8 * prog})`);
+  floor.addColorStop(1,   'rgba(93,255,160,0)');
+  ctx.fillStyle = floor;
+  ctx.fillRect(x0 - 40, baseY - 1.5, wallW + 80, 3);
+
+  for (let i = 0; i < slabs; i++) {
+    const d = Math.abs(i - (slabs - 1) / 2);                 // البعد عن النص
+    const p = easeOut(clamp(prog * 1.7 - d * 0.28, 0, 1));   // اللوح اللي في النص يطلع الأول
+    if (p <= 0) continue;
+
+    const h = maxH * p * (1 - 0.06 * d);
+    const x = x0 + i * (sw + gap);
+    const inset = sw * 0.07;                                 // اللوح أضيق من فوق شوية
+
+    // شكل اللوح (شبه منحرف)
+    const trap = () => {
+      ctx.beginPath();
+      ctx.moveTo(x, baseY);
+      ctx.lineTo(x + sw, baseY);
+      ctx.lineTo(x + sw - inset, baseY - h);
+      ctx.lineTo(x + inset, baseY - h);
+      ctx.closePath();
+    };
+
+    // تعبئة متدرجة: أقوى من تحت وأخف من فوق
+    const g = ctx.createLinearGradient(0, baseY, 0, baseY - h);
+    g.addColorStop(0, `rgba(60,255,140,${0.34 * prog})`);
+    g.addColorStop(1, `rgba(60,255,170,${0.06 * prog})`);
+    trap(); ctx.fillStyle = g; ctx.fill();
+
+    // جوه اللوح: شبكة سداسية متحركة + خط مسح بيطلع لفوق
+    ctx.save();
+    trap(); ctx.clip();
+    ctx.strokeStyle = `rgba(140,255,190,${0.16 * prog})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const scroll = (t * 24) % (3 * hexS);   // 3*hexS = دورة النمط (عشان الحركة متقطعش)
+    for (let row = -2; row * rowH < h + hexS * 3; row++) {
+      const yy = baseY - row * rowH + scroll;
+      const off = (row & 1) ? hexW / 2 : 0;
+      for (let cx = x - hexW + off; cx < x + sw + hexW; cx += hexW) {
+        for (let k = 0; k < 6; k++) {
+          const a = Math.PI / 6 + k * (TAU / 6);
+          const hx = cx + Math.cos(a) * hexS, hy = yy + Math.sin(a) * hexS;
+          k === 0 ? ctx.moveTo(hx, hy) : ctx.lineTo(hx, hy);
+        }
+        ctx.closePath();
+      }
+    }
+    ctx.stroke();
+
+    const sweepY = baseY - ((t * 0.35 + i * 0.13) % 1) * h;
+    const sg = ctx.createLinearGradient(0, sweepY - 24, 0, sweepY + 24);
+    sg.addColorStop(0,   'rgba(180,255,210,0)');
+    sg.addColorStop(0.5, `rgba(180,255,210,${0.4 * prog})`);
+    sg.addColorStop(1,   'rgba(180,255,210,0)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(x, sweepY - 24, sw, 48);
+    ctx.restore();
+
+    // حافة اللوح (مرتين: توهج + خط رفيع)
+    trap();
+    ctx.strokeStyle = `rgba(93,255,160,${0.22 * prog})`;
+    ctx.lineWidth = 7; ctx.stroke();
+    ctx.strokeStyle = `rgba(170,255,205,${0.85 * prog})`;
+    ctx.lineWidth = 1.6; ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// مؤشر صغير أخضر على الكف في وضع Barrier عشان تعرفي إن اليد اتشافت
+function drawBarrierReticle(t) {
+  if (mode !== 'barrier' || view.presence < 0.05) return;
+  const a = view.presence * (view.wallActive ? 0.25 : 0.8);
+  const r = 26 + Math.sin(t * 4) * 2;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.strokeStyle = `rgba(93,255,160,${a})`;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([8, 6]);
+  ctx.lineDashOffset = -t * 20;
+  ctx.beginPath(); ctx.arc(view.x, view.y, r, 0, TAU); ctx.stroke();
+  ctx.restore();
+}
+
+/* =====================================================================
+   11) حلقة الرسم الرئيسية (60 فريم في الثانية)
+   ===================================================================== */
+let lastTime = performance.now();
+function render(now) {
+  const dt = Math.min(0.05, (now - lastTime) / 1000);   // حد أقصى عشان لو التاب وقف
+  lastTime = now;
+  const t = now / 1000;
+
+  update(dt);
+  ctx.clearRect(0, 0, W, H);
+  drawWall(t);
+  drawBarrierReticle(t);
+  drawOrb(t);
+  drawSparks();
+
+  requestAnimationFrame(render);
+}
+requestAnimationFrame(render);
+
+/* =====================================================================
+   12) تبديل الوضع (بالزرار أو بالمفتاح 1 و 2)
+   ===================================================================== */
+const modeButtons = document.querySelectorAll('.modes button');
+function setMode(m) {
+  mode = m;
+  document.body.classList.toggle('barrier-mode', m === 'barrier');
+  modeButtons.forEach(b => b.classList.toggle('active', b.dataset.mode === m));
+}
+modeButtons.forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+window.addEventListener('keydown', e => {
+  if (e.key === '1') setMode('orb');
+  if (e.key === '2') setMode('barrier');
+});
+
+/* =====================================================================
+   13) تشغيل الكاميرا + MediaPipe
+   ===================================================================== */
+const startBtn = document.getElementById('startBtn');
+const statusEl = document.getElementById('status');
+const intro    = document.getElementById('intro');
+let hands = null;
+
+function setStatus(msg, isError = false) {
+  statusEl.textContent = msg;
+  statusEl.classList.toggle('error', isError);
+}
+
+async function start() {
+  startBtn.disabled = true;
+  try {
+    if (typeof Hands === 'undefined') {
+      throw new Error('MEDIAPIPE_MISSING');
+    }
+
+    // 1) نفتح الكاميرا (الكاميرا الأمامية)
+    setStatus('Starting camera…');
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+      audio: false
+    });
+    video.srcObject = stream;
+    await video.play();
+
+    // 2) نجهز موديل تتبع اليد
+    setStatus('Loading hand tracking…');
+    hands = new Hands({
+      locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${f}`
+    });
+    hands.setOptions({
+      maxNumHands: 1,                 // إيد واحدة كفاية
+      modelComplexity: 1,             // 0 أسرع / 1 أدق
+      minDetectionConfidence: 0.6,
+      minTrackingConfidence: 0.5
+    });
+    hands.onResults(onResults);
+    await hands.initialize();
+
+    // 3) نخفي شاشة البداية ونبدأ نبعت الفريمات للموديل
+    intro.classList.add('gone');
+    detectLoop();
+  } catch (err) {
+    console.error(err);
+    startBtn.disabled = false;
+    if (err.name === 'NotAllowedError')       setStatus('Camera access is blocked. Allow it in the address bar, then try again.', true);
+    else if (err.name === 'NotFoundError')    setStatus('No camera found. Connect a camera and try again.', true);
+    else if (err.message === 'MEDIAPIPE_MISSING') setStatus('Hand tracking failed to load. Check your internet connection and reload.', true);
+    else                                       setStatus('Something went wrong: ' + (err.message || err.name), true);
+  }
+}
+startBtn.addEventListener('click', start);
+
+// بنبعت كل فريم فيديو لـ MediaPipe، وبيرجع النتيجة في onResults
+let busy = false;
+async function detectLoop() {
+  if (video.readyState >= 2 && !busy) {
+    busy = true;
+    try { await hands.send({ image: video }); } catch (e) { console.error(e); }
+    busy = false;
+  }
+  requestAnimationFrame(detectLoop);
+}
+</script>
+</body>
+</html>
